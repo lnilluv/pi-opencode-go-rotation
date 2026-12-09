@@ -25,7 +25,7 @@
     "url": "git+https://github.com/lnilluv/pi-opencode-go-rotation.git"
   },
   "peerDependencies": {
-    "@mariozechner/pi-coding-agent": ">=0.71.1"
+    "@earendil-works/pi-coding-agent": "*"
   },
   "keywords": [
     "pi-extension",
@@ -36,7 +36,11 @@
   ],
   "license": "MIT",
   "devDependencies": {
-    "@mariozechner/pi-coding-agent": "0.71.1",
+    "@earendil-works/pi-ai": "1.8.0",
+    "@earendil-works/pi-coding-agent": "1.8.0",
     "typescript": "5.9.3"
+  },
+  "overrides": {
+    "minimatch": "11.0.12"
   }
 }
