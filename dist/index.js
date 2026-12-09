@@ -258,8 +258,14 @@ function sanitizeReasoningPayload(payload) {
     return request;
 }
 const lastAppliedRuntimeKeys = new WeakMap();
+/**
+ * Pi has no public extension API for runtime API keys. Older Pi exposes the key
+ * store as `modelRegistry.authStorage`; Pi 0.80.8+ keeps it on the private
+ * `runtime` field, so the registry is accepted as a plain object and read here.
+ */
 function getRuntimeKeyStore(modelRegistry) {
-    const store = modelRegistry.authStorage ?? modelRegistry.runtime;
+    const registry = modelRegistry;
+    const store = registry.authStorage ?? registry.runtime;
     if (!store)
         throw new Error("Model registry does not expose runtime API key storage");
     return store;
