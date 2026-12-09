@@ -14,6 +14,8 @@ export interface Config {
     /** Key index → epoch ms when cooldown started */
     cooldowns: Record<number, number>;
     quotaBlockedUntil: Record<number, number>;
+    /** This machine's preferred key; used whenever it is not blocked or cooling down. */
+    homeKeyIndex?: number;
 }
 export declare class ConfigLoadError extends Error {
     readonly path: string;
