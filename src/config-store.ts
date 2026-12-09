@@ -38,6 +38,8 @@ export interface Config {
 	/** Key index → epoch ms when cooldown started */
 	cooldowns: Record<number, number>;
 	quotaBlockedUntil: Record<number, number>;
+	/** This machine's preferred key; used whenever it is not blocked or cooling down. */
+	homeKeyIndex?: number;
 }
 
 export class ConfigLoadError extends Error {
@@ -101,6 +103,11 @@ function parseConfig(value: unknown, path: string): Config {
 		throw new ConfigLoadError(path, "activeKeyIndex is invalid");
 	}
 
+	const homeKeyIndex = value.homeKeyIndex;
+	if (homeKeyIndex !== undefined && (typeof homeKeyIndex !== "number" || !Number.isInteger(homeKeyIndex) || homeKeyIndex < 0 || homeKeyIndex >= keys.length)) {
+		throw new ConfigLoadError(path, "homeKeyIndex is invalid");
+	}
+
 	const cooldownMinutesValue = value.cooldownMinutes;
 	const cooldownMinutes = cooldownMinutesValue === undefined ? DEFAULT_COOLDOWN_MINUTES : cooldownMinutesValue;
 	if (typeof cooldownMinutes !== "number" || !Number.isFinite(cooldownMinutes) || cooldownMinutes < 1) {
@@ -124,6 +131,7 @@ function parseConfig(value: unknown, path: string): Config {
 		watchdogIdleMs,
 		cooldowns: parseNumberRecord(value.cooldowns, "cooldowns", path),
 		quotaBlockedUntil: parseNumberRecord(value.quotaBlockedUntil, "quotaBlockedUntil", path),
+		...(homeKeyIndex === undefined ? {} : { homeKeyIndex }),
 	};
 }
 

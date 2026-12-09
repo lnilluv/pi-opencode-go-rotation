@@ -158,6 +158,7 @@ function readConfig(path: string): {
 	activeKeyIndex: number;
 	cooldowns: Record<string, number>;
 	quotaBlockedUntil?: Record<string, number>;
+	homeKeyIndex?: number;
 	keys: Array<{ name: string; key: string }>;
 } {
 	return JSON.parse(readFileSync(path, "utf-8"));
@@ -1014,6 +1015,124 @@ test("removing a key reindexes cooldown and quota maps", async () => {
 
 		assert.deepEqual(readConfig(configPath).cooldowns, { "0": 10, "1": 30 });
 		assert.deepEqual(readConfig(configPath).quotaBlockedUntil, { "0": 100, "1": 300 });
+	});
+});
+
+test("home key: rotation leaves it while quota-blocked and returns once the block ends", async () => {
+	await withTempConfig(async (configPath) => {
+		const { pi, ctx, state, clock } = createHarness();
+		const reset = "2026-08-01T12:00:00Z";
+		await pi.emit("session_start", { reason: "start" }, ctx);
+		await pi.runCommand("opencode", "home 2", ctx);
+		assert.equal(readConfig(configPath).homeKeyIndex, 1);
+		assert.equal(state.runtimeKeys.at(-1), "sk-two");
+
+		await pi.emit("before_provider_request", {}, ctx);
+		await pi.emit("message_end", {
+			message: { role: "assistant", provider: "opencode-go", stopReason: "error", errorMessage: `You have exceeded the 5-hour usage quota. It will reset at ${reset}` },
+		}, ctx);
+		assert.equal(state.runtimeKeys.at(-1), "sk-three");
+
+		await pi.emit("before_provider_request", {}, ctx);
+		assert.equal(state.runtimeKeys.at(-1), "sk-three");
+
+		clock.advance(Date.parse(reset) + 1);
+		await pi.emit("before_provider_request", {}, ctx);
+		assert.equal(state.runtimeKeys.at(-1), "sk-two");
+		assert.equal(readConfig(configPath).activeKeyIndex, 1);
+	});
+});
+
+test("home key returns once its cooldown ends", async () => {
+	await withTempConfig(async (configPath) => {
+		patchConfig(configPath, { homeKeyIndex: 0, activeKeyIndex: 2, cooldowns: { 0: 0 } });
+		const { pi, ctx, state, clock } = createHarness();
+
+		await pi.emit("session_start", { reason: "start" }, ctx);
+		assert.equal(state.runtimeKeys.at(-1), "sk-three");
+
+		clock.advance(60 * 60_000);
+		await pi.emit("before_provider_request", {}, ctx);
+		assert.equal(state.runtimeKeys.at(-1), "sk-one");
+		assert.equal(readConfig(configPath).activeKeyIndex, 0);
+	});
+});
+
+test("a stall on a spare key does not bench the home key another session returned to", async () => {
+	await withTempConfig(async (configPath) => {
+		patchConfig(configPath, { homeKeyIndex: 0, activeKeyIndex: 2, cooldowns: { 0: 1 } });
+		const first = createHarness();
+		const second = createHarness();
+		first.clock.advance(60 * 60_000 - 1_000);
+		second.clock.advance(60 * 60_000 - 1_000);
+		await first.pi.emit("session_start", { reason: "start" }, first.ctx);
+		await second.pi.emit("session_start", { reason: "start" }, second.ctx);
+
+		await second.pi.emit("before_provider_request", {}, second.ctx);
+		assert.equal(second.state.runtimeKeys.at(-1), "sk-three");
+
+		first.clock.advance(90_000);
+		second.clock.advance(90_000);
+		await first.pi.emit("before_provider_request", {}, first.ctx);
+		assert.equal(first.state.runtimeKeys.at(-1), "sk-one");
+
+		second.timers.fireAll();
+		assert.equal(readConfig(configPath).cooldowns["0"], 1);
+		assert.equal(readConfig(configPath).activeKeyIndex, 0);
+		assert.equal(second.state.runtimeKeys.at(-1), "sk-one");
+	});
+});
+
+test("manual switches cannot leave a usable home key until home is turned off", async () => {
+	await withTempConfig(async (configPath) => {
+		patchConfig(configPath, { homeKeyIndex: 0 });
+		const { pi, ctx, state } = createHarness();
+
+		await pi.runCommand("opencode", "use 2", ctx);
+		assert.match(state.notifications.at(-1) ?? "", /Home key one is available/);
+		await pi.runCommand("opencode", "next", ctx);
+		assert.match(state.notifications.at(-1) ?? "", /Home key one is available/);
+		assert.equal(readConfig(configPath).activeKeyIndex, 0);
+
+		patchConfig(configPath, { quotaBlockedUntil: { 0: 3_600_000 } });
+		await pi.runCommand("opencode", "use 3", ctx);
+		assert.equal(state.runtimeKeys.at(-1), "sk-three");
+
+		await pi.runCommand("opencode", "home off", ctx);
+		assert.equal(readConfig(configPath).homeKeyIndex, undefined);
+		await pi.runCommand("opencode", "use 2", ctx);
+		assert.equal(state.runtimeKeys.at(-1), "sk-two");
+	});
+});
+
+test("home command reports, validates, and survives key removal", async () => {
+	await withTempConfig(async (configPath) => {
+		const { pi, ctx, state } = createHarness();
+
+		await pi.runCommand("opencode", "home", ctx);
+		assert.equal(state.notifications.at(-1), "No home key set.");
+		await pi.runCommand("opencode", "home 9", ctx);
+		assert.match(state.notifications.at(-1) ?? "", /Invalid index/);
+		await pi.runCommand("opencode", "home 3", ctx);
+		await pi.runCommand("opencode", "home", ctx);
+		assert.equal(state.notifications.at(-1), "Home key: 3. three");
+		await pi.runCommand("opencode", "status", ctx);
+		assert.match(state.notifications.at(-1) ?? "", /3\. three \(home\)/);
+
+		await pi.runCommand("opencode", "rm 1", ctx);
+		assert.equal(readConfig(configPath).homeKeyIndex, 1);
+		await pi.runCommand("opencode", "rm 2", ctx);
+		assert.equal(readConfig(configPath).homeKeyIndex, undefined);
+	});
+});
+
+test("an out-of-range home key is reported as a config error", async () => {
+	await withTempConfig(async (configPath) => {
+		patchConfig(configPath, { homeKeyIndex: 5 });
+		const { pi, ctx, state } = createHarness();
+
+		await pi.runCommand("opencode", "status", ctx);
+		assert.match(state.notifications.at(-1) ?? "", /homeKeyIndex is invalid/);
 	});
 });
 

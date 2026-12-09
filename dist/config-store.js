@@ -64,6 +64,10 @@ function parseConfig(value, path) {
     if (typeof activeKeyIndex !== "number" || !Number.isInteger(activeKeyIndex) || activeKeyIndex < 0 || (keys.length > 0 && activeKeyIndex >= keys.length)) {
         throw new ConfigLoadError(path, "activeKeyIndex is invalid");
     }
+    const homeKeyIndex = value.homeKeyIndex;
+    if (homeKeyIndex !== undefined && (typeof homeKeyIndex !== "number" || !Number.isInteger(homeKeyIndex) || homeKeyIndex < 0 || homeKeyIndex >= keys.length)) {
+        throw new ConfigLoadError(path, "homeKeyIndex is invalid");
+    }
     const cooldownMinutesValue = value.cooldownMinutes;
     const cooldownMinutes = cooldownMinutesValue === undefined ? DEFAULT_COOLDOWN_MINUTES : cooldownMinutesValue;
     if (typeof cooldownMinutes !== "number" || !Number.isFinite(cooldownMinutes) || cooldownMinutes < 1) {
@@ -85,6 +89,7 @@ function parseConfig(value, path) {
         watchdogIdleMs,
         cooldowns: parseNumberRecord(value.cooldowns, "cooldowns", path),
         quotaBlockedUntil: parseNumberRecord(value.quotaBlockedUntil, "quotaBlockedUntil", path),
+        ...(homeKeyIndex === undefined ? {} : { homeKeyIndex }),
     };
 }
 function readConfigUnlocked(path) {
