@@ -954,7 +954,7 @@ export function createOpencodeGoRotationExtension(options = {}) {
             while (watchdogEvents.length > 10)
                 watchdogEvents.shift();
         }
-        function rotateForWatchdog(ctx, timeoutInfo, rateLimitAlreadyRotated) {
+        function rotateForWatchdog(ctx, timeoutInfo, rateLimitAlreadyRotated, requestKey) {
             if (!refreshConfig())
                 return { rotated: false };
             const currentTime = now();
@@ -962,7 +962,14 @@ export function createOpencodeGoRotationExtension(options = {}) {
                 return { rotated: false };
             if (shouldRotateAfterWatchdogTimeout(timeoutInfo, rateLimitAlreadyRotated)) {
                 const previousIndex = config.activeKeyIndex;
-                const nextIndex = mutateSharedConfig((freshConfig) => rotateToNextKey(freshConfig, { now: currentTime }));
+                const nextIndex = mutateSharedConfig((freshConfig) => {
+                    // Another session may have switched the shared selection (for example back to the
+                    // home key) while this request ran; the stalled key is then no longer the active one,
+                    // so the retry uses the current key instead of benching it.
+                    if (requestKey !== undefined && freshConfig.keys[freshConfig.activeKeyIndex]?.key !== requestKey)
+                        return undefined;
+                    return rotateToNextKey(freshConfig, { now: currentTime });
+                });
                 if (nextIndex === undefined)
                     return { keyName: applyActiveKey(config, ctx.modelRegistry, currentTime), rotated: false };
                 const rotated = nextIndex !== previousIndex;
@@ -976,6 +983,7 @@ export function createOpencodeGoRotationExtension(options = {}) {
             if (!refreshConfig())
                 return;
             applyActiveKey(config, ctx.modelRegistry, now());
+            const requestKey = lastAppliedRuntimeKeys.get(ctx.modelRegistry);
             stopWatchdog();
             resetWatchdogAbortState();
             clearWatchdogTimeoutGuard();
@@ -995,7 +1003,7 @@ export function createOpencodeGoRotationExtension(options = {}) {
                         idleForMs: idleMs,
                     };
                     const previousKey = config.keys[config.activeKeyIndex]?.name;
-                    const rotation = rotateForWatchdog(ctx, timeoutInfo, rateLimitAlreadyHandled);
+                    const rotation = rotateForWatchdog(ctx, timeoutInfo, rateLimitAlreadyHandled, requestKey);
                     watchdogTimeoutInfo = timeoutInfo;
                     recordWatchdogEvent({
                         time: now(),

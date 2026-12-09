@@ -1058,6 +1058,31 @@ test("home key returns once its cooldown ends", async () => {
 	});
 });
 
+test("a stall on a spare key does not bench the home key another session returned to", async () => {
+	await withTempConfig(async (configPath) => {
+		patchConfig(configPath, { homeKeyIndex: 0, activeKeyIndex: 2, cooldowns: { 0: 1 } });
+		const first = createHarness();
+		const second = createHarness();
+		first.clock.advance(60 * 60_000 - 1_000);
+		second.clock.advance(60 * 60_000 - 1_000);
+		await first.pi.emit("session_start", { reason: "start" }, first.ctx);
+		await second.pi.emit("session_start", { reason: "start" }, second.ctx);
+
+		await second.pi.emit("before_provider_request", {}, second.ctx);
+		assert.equal(second.state.runtimeKeys.at(-1), "sk-three");
+
+		first.clock.advance(90_000);
+		second.clock.advance(90_000);
+		await first.pi.emit("before_provider_request", {}, first.ctx);
+		assert.equal(first.state.runtimeKeys.at(-1), "sk-one");
+
+		second.timers.fireAll();
+		assert.equal(readConfig(configPath).cooldowns["0"], 1);
+		assert.equal(readConfig(configPath).activeKeyIndex, 0);
+		assert.equal(second.state.runtimeKeys.at(-1), "sk-one");
+	});
+});
+
 test("manual switches cannot leave a usable home key until home is turned off", async () => {
 	await withTempConfig(async (configPath) => {
 		patchConfig(configPath, { homeKeyIndex: 0 });
